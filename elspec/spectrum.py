@@ -6,9 +6,12 @@ the data file uses (normalised fluxes are expected for comparison with the
 models).
 """
 import math
+import os.path
 import warnings
 
 import numpy as np
+
+from .constants import NO_DATA_RANGE
 
 FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
 
@@ -91,6 +94,27 @@ class Spectrum:
             np.hstack([S.y for S in spectra]),
         )
         return S[np.argsort(S.x, kind="stable")]
+
+    @classmethod
+    def from_files(cls, fnames):
+        """
+        Loads and joins the input spectra (text files, see from_txt). With no
+        files, returns an empty spectrum spanning NO_DATA_RANGE (so models can
+        be shown alone). Raises FileNotFoundError listing any missing files,
+        or ValueError if a file cannot be read.
+        """
+        if not fnames:
+            return cls(np.array(NO_DATA_RANGE), 0.0)
+        missing = [f for f in fnames if not os.path.isfile(f)]
+        if missing:
+            raise FileNotFoundError("Could not find file(s): " + ", ".join(missing))
+        spectra = []
+        for fname in fnames:
+            try:
+                spectra.append(cls.from_txt(fname))
+            except ValueError as err:
+                raise ValueError(f"Could not read {fname}: {err}") from err
+        return cls.join(spectra)
 
     def __getitem__(self, key):
         """

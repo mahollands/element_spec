@@ -5,9 +5,9 @@ import argparse
 import sys
 
 from .constants import DEFAULT_SESSION
-from .data import load_spectra
 from .params import GLOBAL_PARAMS
 from .session import load_session
+from .spectrum import Spectrum
 
 
 def get_args():
@@ -48,7 +48,7 @@ def main():
     session_globals, saved, current = load_session(args.session)
     initial = initial_values(session_globals)
     try:
-        S = load_spectra(args.fnames)
+        S = Spectrum.from_files(args.fnames)
     except (FileNotFoundError, ValueError) as err:
         sys.exit(str(err))
 

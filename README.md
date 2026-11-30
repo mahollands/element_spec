@@ -64,8 +64,7 @@ anywhere). The code is in the `elspec` package beside it:
 |---|---|
 | `constants.py` | Physical constants, paths, fixed settings |
 | `params.py` | Definitions of the adjustable parameters |
-| `spectrum.py` | Minimal spectrum class (text file reading, Gaussian convolution, interpolation) and air/vacuum conversion |
-| `data.py` | Loading the observed spectra |
+| `spectrum.py` | Minimal spectrum class (reading and joining the observed spectra, Gaussian convolution, interpolation) and air/vacuum conversion |
 | `linelist.py` | The atomic line list; selecting and weighting an ion's lines |
 | `model.py` | Line opacity, model spectra, and per-ion caching of each stage |
 | `jobs.py` | Model calculations as self-contained jobs (run in a background thread) |
