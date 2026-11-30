@@ -10,27 +10,13 @@ the parameters it depends on change:
 """
 import copy
 import math
-from dataclasses import dataclass
 
 import numpy as np
-from numba import vectorize, float64
 
-from .constants import C_KMS, LAMBDA_REF, LOGA_INIT
+from .constants import C_KMS, LAMBDA_REF
 from .linelist import select_lines, ModelError
+from .params import ION_DEFAULTS
 from .spectrum import Spectrum, logarange
-
-
-@dataclass(frozen=True)
-class GlobalParams:
-    """
-    Parameters shared by all ions that affect the models (scale only affects
-    display, so is not included).
-    """
-    Teff: float
-    rv: float
-    res: float
-    dx: float
-    wave: str
 
 
 # Each line's Lorentzian wings are cut off where its optical depth (or, for
@@ -40,7 +26,6 @@ TAU_CUTOFF = 1e-3
 MIN_CUTOFF_FWHM = 10.0
 
 
-@vectorize([float64(float64, float64, float64)], cache=True)
 def lorentzian(x, x0, w):
     """
     Unit-normed Lorentzian profile. w=FWHM.
@@ -147,8 +132,8 @@ class IonModel:
     PARAMS = ("ion", "emission", "logA", "wl", "N")
     STAGES = ("lines", "opacity", "builder", "model")
 
-    def __init__(self, ion, emission=False, logA=LOGA_INIT, wl=0.5, N=500,
-                 include=True):
+    def __init__(self, ion, emission=False, logA=ION_DEFAULTS["logA"],
+                 wl=ION_DEFAULTS["wl"], N=ION_DEFAULTS["N"], include=True):
         self.ion = ion
         self.emission = emission
         self.logA = logA

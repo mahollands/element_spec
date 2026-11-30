@@ -3,11 +3,9 @@ The Qt interface: a matplotlib plot of the data with the current ion's model
 (red) and the combined model of the saved ions (blue), plus controls for the
 global and per-ion parameters and the saved ion set.
 """
-import os.path
 import sys
 import threading
 import time
-from dataclasses import asdict
 
 import matplotlib
 
@@ -23,13 +21,12 @@ from matplotlib.backends.backend_qtagg import (
 from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 
-from .constants import INITIAL_ION, LOGA_MIN, LOGA_MAX, LOGA_INIT, LOGA_STEP
+from .constants import NO_DATA_RANGE
 from .jobs import ModelJob
-from .lineid import visible_lines, mark_positions, lines_near, describe_lines
+from .lineid import LineMarks
 from .linelist import available_ions
-from .model import IonModel, GlobalParams, combine_models
-from .params import GLOBAL_PARAMS, ION_PARAMS, WAVE_OPTIONS
-from .session import write_session
+from .model import combine_models
+from .params import GLOBAL_PARAMS, ION_PARAMS, LOGA, WAVE_OPTIONS, GlobalParams
 
 Qt = QtCore.Qt
 PANEL_WIDTH = 290
@@ -74,30 +71,27 @@ class blocked_signals:
 
 class AbundanceControl(QtWidgets.QWidget):
     """
-    log10 abundance slider with a linked spin box for exact values.
-    on_change(logA) is called when the user changes either.
+    log10 abundance slider with a linked spin box for exact values (ranges
+    from the LOGA ParamSpec). on_change(logA) is called when the user
+    changes either.
     """
     def __init__(self, logA, on_change):
         super().__init__()
         self.on_change = on_change
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QtWidgets.QLabel("log₁₀(A)"))
+        layout.addWidget(QtWidgets.QLabel(LOGA.label))
 
         self.slider = QtWidgets.QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(0, round((LOGA_MAX - LOGA_MIN) / LOGA_STEP))
+        self.slider.setRange(0, round((LOGA.maximum - LOGA.minimum) / LOGA.step))
         layout.addWidget(self.slider, stretch=1)
 
-        self.spin = QtWidgets.QDoubleSpinBox()
-        self.spin.setRange(LOGA_MIN, LOGA_MAX)
-        self.spin.setSingleStep(LOGA_STEP)
-        self.spin.setDecimals(2)
-        self.spin.setKeyboardTracking(False)
+        self.spin = make_spin(LOGA, logA)
         layout.addWidget(self.spin)
 
         self.set_value(logA)
         self.slider.valueChanged.connect(
-            lambda i: self._changed(LOGA_MIN + i * LOGA_STEP))
+            lambda i: self._changed(LOGA.minimum + i * LOGA.step))
         self.spin.valueChanged.connect(self._changed)
 
     def value(self):
@@ -109,7 +103,7 @@ class AbundanceControl(QtWidgets.QWidget):
         """
         with blocked_signals(self.slider, self.spin):
             self.spin.setValue(logA)
-            self.slider.setValue(round((logA - LOGA_MIN) / LOGA_STEP))
+            self.slider.setValue(round((logA - LOGA.minimum) / LOGA.step))
 
     def _changed(self, logA):
         self.set_value(logA)
@@ -118,10 +112,9 @@ class AbundanceControl(QtWidgets.QWidget):
 
 class ElementSpecWindow(QtWidgets.QMainWindow):
     """
-    Main window. S is the (joined) data spectrum, initial the starting
-    global parameter values, saved the list of saved IonModels, session_file
-    where they are stored, and current the IonModel last being edited (if
-    known, else None).
+    Main window. S is the (joined) data Spectrum, or None to show the models
+    alone over NO_DATA_RANGE. session is the Session (global parameters,
+    saved ions and current ion), which the window edits.
 
     Models are computed in a background thread, one job at a time. Changes
     made while a job is running are collected into a single follow-up job, so
@@ -130,18 +123,15 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
     # Set False to compute in the GUI thread (e.g. for testing/debugging)
     run_in_background = True
 
-    def __init__(self, S, has_data, initial, saved, session_file, current=None):
+    def __init__(self, S, session):
         super().__init__()
         self.setWindowTitle("element_spec")
         self.S = S
-        self.has_data = has_data
-        self.saved = saved
-        self.session_file = session_file
-        self.initial = initial
+        self.x01 = S.x01 if S is not None else NO_DATA_RANGE
+        self.session = session
 
-        self.current = self._initial_ion(current)  # The ion being edited (red)
-        self.M = None  # Its most recently drawn model
-        self._hover = None  # Visible lines of the drawn model, for tooltips
+        self.M = None  # The current ion's most recently drawn model
+        self._marks = None  # Its LineMarks, for hover tooltips
 
         self._job = None  # The running ModelJob
         self._job_started = 0.0
@@ -164,20 +154,12 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         self._fill_saved_list()
         self.update_models()
 
-    def _initial_ion(self, last):
+    @property
+    def current(self):
         """
-        The starting ion: the one last being edited, as it was left, if
-        known (and still in the line list). Otherwise INITIAL_ION: its saved
-        version if there is one, else defaults.
+        The IonModel being edited
         """
-        if last is not None and last.ion in available_ions():
-            return last
-        key = (INITIAL_ION, False)
-        saved = [im for im in self.saved if im.key == key]
-        if saved:
-            return saved[0].copy()
-        defaults = {spec.name: spec.default for spec in ION_PARAMS}
-        return IonModel(*key, LOGA_INIT, **defaults)
+        return self.session.current
 
     # .........................................................................
     # Layout
@@ -192,7 +174,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         area.addWidget(self.abundance)
 
         self.ax = self.fig.add_subplot()
-        if self.has_data:
+        if self.S is not None:
             self.ax.plot(self.S.x, self.S.y, c="grey", drawstyle="steps-mid",
                          zorder=1)
         (self.combined_line,) = self.ax.plot([], [], "C0-", zorder=2)
@@ -205,19 +187,20 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         self.canvas.mpl_connect("motion_notify_event", self._on_hover)
         self.ax.set_xlabel(r"Wavelength [Å]")
         self.ax.set_ylabel(r"Normalised flux")
-        self.ax.set_xlim(*self.S.x01)
-        self.ax.set_ylim(0, 1.2 * self.initial["scale"])
+        self.ax.set_xlim(*self.x01)
+        self.ax.set_ylim(0, 1.2 * self.session.globals.scale)
         return area
 
     def _build_global_panel(self):
         box = QtWidgets.QGroupBox("All ions")
         box.setFixedWidth(PANEL_WIDTH)
         form = QtWidgets.QFormLayout(box)
+        g = self.session.globals
 
         self.wave_box = QtWidgets.QComboBox()
         for text, wave in WAVE_OPTIONS:
             self.wave_box.addItem(text, wave)
-        self.wave_box.setCurrentIndex(self.wave_box.findData(self.initial["wave"]))
+        self.wave_box.setCurrentIndex(self.wave_box.findData(g.wave))
         self.wave_box.setToolTip(
             "Wavelength convention of the models (should match the data)")
         self.wave_box.currentIndexChanged.connect(self._global_changed)
@@ -225,7 +208,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
 
         self.global_spins = {}
         for spec in GLOBAL_PARAMS:
-            spin = make_spin(spec, self.initial[spec.name])
+            spin = make_spin(spec, getattr(g, spec.name))
             spin.valueChanged.connect(self._global_changed)
             self.global_spins[spec.name] = spin
             form.addRow(spec.label, spin)
@@ -279,7 +262,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
             "Tick to include in the blue model. Double-click to edit.")
         self.saved_list.itemChanged.connect(self._saved_item_changed)
         self.saved_list.itemDoubleClicked.connect(
-            lambda item: self._load_into_current(self._saved_from_item(item)))
+            lambda item: self._edit(self._saved_index(item)))
         layout.addWidget(self.saved_list)
 
         buttons = QtWidgets.QGridLayout()
@@ -300,19 +283,18 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
 
     def global_params(self):
         """
-        Returns (GlobalParams, display scale)
+        The GlobalParams set in the widgets
         """
         values = {name: spin.value() for name, spin in self.global_spins.items()}
-        scale = values.pop("scale")
-        return GlobalParams(wave=self.wave_box.currentData(), **values), scale
+        return GlobalParams(wave=self.wave_box.currentData(), **values)
 
     def _logA_changed(self, logA):
         self.current.logA = logA
         self.update_models()
 
     def _global_changed(self, *_):
-        _, scale = self.global_params()
-        self.ax.set_ylim(0, 1.2 * scale)
+        self.session.globals = self.global_params()
+        self.ax.set_ylim(0, 1.2 * self.session.globals.scale)
         self.update_models()
 
     def _ion_param_changed(self, name, value):
@@ -333,28 +315,21 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         self._switch_current(self.current.ion, emission)
 
     def _switch_current(self, ion, emission):
-        """
-        Change the current ion. If it is already saved, its saved parameters
-        are loaded; otherwise the abundance starts at LOGA_INIT, and the other
-        per-ion parameters carry over.
-        """
-        for im in self.saved:
-            if im.key == (ion, emission):
-                self._load_into_current(im)
-                return
-        self.current.ion = ion
-        self.current.emission = emission
-        self.current.logA = LOGA_INIT
-        self.abundance.set_value(LOGA_INIT)
-        self._fill_saved_list()
-        self.update_models()
+        self.session.switch_current(ion, emission)
+        self._current_replaced()
 
-    def _load_into_current(self, im):
+    def _edit(self, i):
         """
-        Make a saved ion the current one (a copy, so the saved version only
-        changes when saved again)
+        Make saved ion i the current one
         """
-        self.current = im.copy()
+        self.session.edit(i)
+        self._current_replaced()
+
+    def _current_replaced(self):
+        """
+        Show the current ion's parameters in the widgets, and its model
+        """
+        im = self.current
         with blocked_signals(self.ion_box, self.emission_box,
                              *self.ion_spins.values()):
             self.ion_box.setCurrentText(im.ion)
@@ -387,10 +362,8 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
 
     def _start_job(self):
         self._job_pending = False
-        g, _ = self.global_params()
-        saved = [im for im in self.saved
-                 if im.include and im.key != self.current.key]
-        self._job = ModelJob(self.current, saved, self.S.x01, g)
+        self._job = ModelJob(self.current, self.session.shown_saved(), self.x01,
+                             self.session.globals)
         self._job_started = time.perf_counter()
         if self.run_in_background:
             threading.Thread(target=self._job.run, daemon=True).start()
@@ -425,7 +398,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         Show a ModelResult: the current ion in red, the saved ions combined
         in blue
         """
-        _, scale = self.global_params()
+        scale = self.session.globals.scale
         M = self.M = result.M
         if M is not None:
             y = M.y * scale
@@ -457,31 +430,24 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         Mark the visible lines of the current ion's model, and keep them for
         hover tooltips
         """
-        im, M, g = result.current, result.M, result.g
-        if M is None or im.lines is None:
-            self._hover = None
-            marks = []
+        if result.M is None or result.current.lines is None:
+            self._marks = None
+            positions = []
         else:
-            visible = visible_lines(im.lines, im.logA, im.wl, g.res, M, im.emission)
-            self._hover = dict(visible=visible, ion=im.ion, wave=g.wave, rv=g.rv,
-                               emission=im.emission, res=g.res)
-            marks = mark_positions(visible, g.res)
-        self.line_marks.set_segments([[(x, MARK_Y[0]), (x, MARK_Y[1])] for x in marks])
+            self._marks = LineMarks(result.current, result.M, result.g)
+            positions = self._marks.positions()
+        self.line_marks.set_segments(
+            [[(x, MARK_Y[0]), (x, MARK_Y[1])] for x in positions])
 
     def _on_hover(self, event):
         """
         Tooltip describing the current ion's lines near the cursor
         """
         text = None
-        if event.inaxes is self.ax and self._hover is not None:
-            # Tolerance: the larger of a few pixels and half the resolution
+        if event.inaxes is self.ax and self._marks is not None:
             x0, x1 = self.ax.get_xlim()
             per_pixel = abs(x1 - x0) / max(self.ax.bbox.width, 1)
-            tolerance = max(HOVER_PIXELS * per_pixel, self._hover["res"] / 2)
-            near = lines_near(self._hover["visible"], event.xdata, tolerance)
-            if len(near):
-                h = self._hover
-                text = describe_lines(near, h["ion"], h["wave"], h["rv"], h["emission"])
+            text = self._marks.describe_near(event.xdata, HOVER_PIXELS * per_pixel)
         if text is None:
             QtWidgets.QToolTip.hideText()
         else:
@@ -493,7 +459,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
     def _fill_saved_list(self):
         with blocked_signals(self.saved_list):
             self.saved_list.clear()
-            for i, im in enumerate(self.saved):
+            for i, im in enumerate(self.session.saved):
                 editing = im.key == self.current.key
                 text = f"{im.label}   log A={im.logA:.2f}"
                 item = QtWidgets.QListWidgetItem(
@@ -511,38 +477,38 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
                     item.setForeground(QtGui.QColor("grey"))
                 self.saved_list.addItem(item)
 
-    def _saved_from_item(self, item):
-        return self.saved[item.data(Qt.ItemDataRole.UserRole)]
+    @staticmethod
+    def _saved_index(item):
+        return item.data(Qt.ItemDataRole.UserRole)
 
     def _selected_index(self):
         item = self.saved_list.currentItem()
         if item is None:
             self.status.showMessage("Select a saved ion first")
             return None
-        return item.data(Qt.ItemDataRole.UserRole)
+        return self._saved_index(item)
 
     def _saved_item_changed(self, item):
-        self._saved_from_item(item).include = (
-            item.checkState() == Qt.CheckState.Checked)
+        im = self.session.saved[self._saved_index(item)]
+        im.include = item.checkState() == Qt.CheckState.Checked
         # The list already shows the change (and must not be rebuilt from
         # within its own signal)
         self._saved_set_changed(refill=False)
 
-    def _set_all_saved(self, state):
-        for im in self.saved:
-            im.include = state
+    def _set_all_saved(self, include):
+        self.session.set_all_included(include)
         self._saved_set_changed()
 
     def _edit_selected(self):
         i = self._selected_index()
         if i is not None:
-            self._load_into_current(self.saved[i])
+            self._edit(i)
 
     def _remove_selected(self):
         i = self._selected_index()
         if i is None:
             return
-        im = self.saved.pop(i)
+        im = self.session.remove(i)
         self._saved_set_changed()
         self.status.showMessage(f"Removed {im.label} from the saved ions")
 
@@ -550,43 +516,31 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         """
         Add the current ion to the saved ions, replacing any saved version
         """
-        im = self.current.copy()
-        im.include = True
-        for i, other in enumerate(self.saved):
-            if other.key == im.key:
-                self.saved[i] = im
-                break
-        else:
-            self.saved.append(im)
+        im = self.session.save_current()
         self._saved_set_changed()
         self.status.showMessage(
-            f"Saved {im.label} (log A={im.logA:.2f}) to {self.session_file}")
+            f"Saved {im.label} (log A={im.logA:.2f}) to {self.session.fname}")
 
     def _saved_set_changed(self, refill=True):
         if refill:
             self._fill_saved_list()
-        self.write_session()
+        self.session.write()
         self.update_models()
-
-    def write_session(self):
-        g, scale = self.global_params()
-        write_session(self.session_file, {**asdict(g), "scale": scale}, self.saved,
-                      self.current)
 
     def closeEvent(self, event):
         # Any running job is abandoned (its thread is a daemon)
         self._job_timer.stop()
         self._job_pending = False
-        # Keep the global parameters for next time, but don't create a
-        # session file if nothing was ever saved
-        if self.saved or os.path.exists(self.session_file):
-            self.write_session()
+        # Keep the parameters for next time, but don't create a session file
+        # if nothing was ever saved
+        if self.session.in_use:
+            self.session.write()
         super().closeEvent(event)
 
 
-def run_gui(S, has_data, initial, saved, session_file, current=None):
+def run_gui(S, session):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-    window = ElementSpecWindow(S, has_data, initial, saved, session_file, current)
+    window = ElementSpecWindow(S, session)
     window.resize(1400, 800)
     window.show()
     return app.exec()

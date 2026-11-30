@@ -16,9 +16,6 @@ EV_TO_INV_CM = 8065.54  # Energy conversion used for the line list [cm-1/eV]
 # Wavelength range [Å] used when no data are given
 NO_DATA_RANGE = (1000.0, 10000.0)
 
-# Abundance slider (log10 scale)
-LOGA_MIN, LOGA_MAX, LOGA_INIT, LOGA_STEP = -5.0, 10.0, 0.0, 0.05
-
 # Ion being edited at start-up (in absorption)
 INITIAL_ION = "CaII"
 

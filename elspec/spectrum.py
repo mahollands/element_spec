@@ -11,8 +11,6 @@ import warnings
 
 import numpy as np
 
-from .constants import NO_DATA_RANGE
-
 FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
 
 
@@ -98,13 +96,12 @@ class Spectrum:
     @classmethod
     def from_files(cls, fnames):
         """
-        Loads and joins the input spectra (text files, see from_txt). With no
-        files, returns an empty spectrum spanning NO_DATA_RANGE (so models can
-        be shown alone). Raises FileNotFoundError listing any missing files,
-        or ValueError if a file cannot be read.
+        Loads and joins the input spectra (text files, see from_txt), or
+        returns None if there are no files. Raises FileNotFoundError listing
+        any missing files, or ValueError if a file cannot be read.
         """
         if not fnames:
-            return cls(np.array(NO_DATA_RANGE), 0.0)
+            return None
         missing = [f for f in fnames if not os.path.isfile(f)]
         if missing:
             raise FileNotFoundError("Could not find file(s): " + ", ".join(missing))

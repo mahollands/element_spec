@@ -5,8 +5,7 @@ import argparse
 import sys
 
 from .constants import DEFAULT_SESSION
-from .params import GLOBAL_PARAMS
-from .session import load_session
+from .session import Session
 from .spectrum import Spectrum
 
 
@@ -32,21 +31,9 @@ def get_args():
     return parser.parse_args()
 
 
-def initial_values(session_globals):
-    """
-    Starting values for the global parameters: from the session file, else
-    defaults
-    """
-    initial = {"wave": session_globals.get("wave", "air")}
-    for spec in GLOBAL_PARAMS:
-        initial[spec.name] = session_globals.get(spec.name, spec.default)
-    return initial
-
-
 def main():
     args = get_args()
-    session_globals, saved, current = load_session(args.session)
-    initial = initial_values(session_globals)
+    session = Session.load(args.session)
     try:
         S = Spectrum.from_files(args.fnames)
     except (FileNotFoundError, ValueError) as err:
@@ -54,4 +41,4 @@ def main():
 
     # Imported here so that errors above (and --help) don't wait for Qt
     from .gui import run_gui
-    return run_gui(S, bool(args.fnames), initial, saved, args.session, current)
+    return run_gui(S, session)

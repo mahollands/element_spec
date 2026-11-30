@@ -6,7 +6,7 @@ full atmospheric model.
 
 ### Requirements
 * Python 3.10 or later
-* numpy, pandas, numba, matplotlib
+* numpy, pandas, matplotlib
 * PyQt5, PyQt6 or PySide6
 
 No installation is needed beyond these: clone the repository and run
@@ -63,14 +63,23 @@ anywhere). The code is in the `elspec` package beside it:
 | Module | Contents |
 |---|---|
 | `constants.py` | Physical constants, paths, fixed settings |
-| `params.py` | Definitions of the adjustable parameters |
+| `params.py` | Definitions and defaults of the adjustable parameters; `GlobalParams` |
 | `spectrum.py` | Minimal spectrum class (reading and joining the observed spectra, Gaussian convolution, interpolation) and air/vacuum conversion |
 | `linelist.py` | The atomic line list; selecting and weighting an ion's lines |
 | `model.py` | Line opacity, model spectra, and per-ion caching of each stage |
 | `jobs.py` | Model calculations as self-contained jobs (run in a background thread) |
-| `lineid.py` | Which of an ion's lines are visible, where to mark them, tooltip text |
-| `session.py` | Reading/writing the session file |
+| `lineid.py` | Which of an ion's lines are visible, where to mark them, tooltip text (`LineMarks`) |
+| `session.py` | `Session`: global parameters, saved ions and the ion being edited, and the session file |
 | `app.py` | Command line (files, session) and start-up |
 | `gui.py` | The Qt window |
 
 The line list (`linelist.rec.npy`) must stay alongside `element_spec.py`.
+
+### Tests
+From the repository root:
+```
+python -m unittest
+```
+The tests need no extra packages; the GUI tests run without opening windows
+(using Qt's offscreen platform). `tests/data` holds reference models, which
+check that changes to the code don't alter the results.
