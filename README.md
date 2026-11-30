@@ -41,11 +41,10 @@ ions (blue):
 * **Saved ions**: tick to include each in the blue model; *Edit* (or
   double-click) loads one back for adjustment; *Remove* deletes it.
 
-Saved ions and the global settings are kept in `element_spec_session.json` in
-the current directory, so each data directory has its own and the next run
-starts where you left off. Starting values can also be given on the command
-line (e.g. `--ion FeII --Teff 7500 --rv 50`), overriding the session file; see
-`element_spec --help`.
+Saved ions, the global settings and the ion being edited (with its unsaved
+settings) are kept in `element_spec_session.json` in the current directory, so
+each data directory has its own and the next run starts where you left off. A different session file can be chosen with
+`--session`.
 
 ### Strategy
 A good strategy is to start with the most obvious ions, e.g. HI or CaII, and
@@ -64,7 +63,7 @@ anywhere). The code is in the `elspec` package beside it:
 | Module | Contents |
 |---|---|
 | `constants.py` | Physical constants, paths, fixed settings |
-| `params.py` | Definitions of the adjustable parameters (shared by command line and GUI) |
+| `params.py` | Definitions of the adjustable parameters |
 | `spectrum.py` | Minimal spectrum class (text file reading, Gaussian convolution, interpolation) and air/vacuum conversion |
 | `data.py` | Loading the observed spectra |
 | `linelist.py` | The atomic line list; selecting and weighting an ion's lines |
@@ -72,7 +71,7 @@ anywhere). The code is in the `elspec` package beside it:
 | `jobs.py` | Model calculations as self-contained jobs (run in a background thread) |
 | `lineid.py` | Which of an ion's lines are visible, where to mark them, tooltip text |
 | `session.py` | Reading/writing the session file |
-| `app.py` | Command line and start-up |
+| `app.py` | Command line (files, session) and start-up |
 | `gui.py` | The Qt window |
 
 The line list (`linelist.rec.npy`) must stay alongside `element_spec.py`.

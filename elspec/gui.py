@@ -23,7 +23,7 @@ from matplotlib.backends.backend_qtagg import (
 from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 
-from .constants import LOGA_MIN, LOGA_MAX, LOGA_INIT, LOGA_STEP
+from .constants import INITIAL_ION, LOGA_MIN, LOGA_MAX, LOGA_INIT, LOGA_STEP
 from .jobs import ModelJob
 from .lineid import visible_lines, mark_positions, lines_near, describe_lines
 from .linelist import available_ions
@@ -119,8 +119,9 @@ class AbundanceControl(QtWidgets.QWidget):
 class ElementSpecWindow(QtWidgets.QMainWindow):
     """
     Main window. S is the (joined) data spectrum, initial the starting
-    parameter values, saved the list of saved IonModels, and session_file
-    where they are stored.
+    global parameter values, saved the list of saved IonModels, session_file
+    where they are stored, and current the IonModel last being edited (if
+    known, else None).
 
     Models are computed in a background thread, one job at a time. Changes
     made while a job is running are collected into a single follow-up job, so
@@ -129,7 +130,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
     # Set False to compute in the GUI thread (e.g. for testing/debugging)
     run_in_background = True
 
-    def __init__(self, S, has_data, initial, saved, session_file):
+    def __init__(self, S, has_data, initial, saved, session_file, current=None):
         super().__init__()
         self.setWindowTitle("element_spec")
         self.S = S
@@ -138,7 +139,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         self.session_file = session_file
         self.initial = initial
 
-        self.current = self._initial_ion(initial)  # The ion being edited (red)
+        self.current = self._initial_ion(current)  # The ion being edited (red)
         self.M = None  # Its most recently drawn model
         self._hover = None  # Visible lines of the drawn model, for tooltips
 
@@ -163,22 +164,20 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         self._fill_saved_list()
         self.update_models()
 
-    def _initial_ion(self, initial):
+    def _initial_ion(self, last):
         """
-        The starting ion: its saved version if there is one, otherwise
-        defaults, with any per-ion values given explicitly taking precedence.
+        The starting ion: the one last being edited, as it was left, if
+        known (and still in the line list). Otherwise INITIAL_ION: its saved
+        version if there is one, else defaults.
         """
-        key = (initial["ion"], initial["emission"])
+        if last is not None and last.ion in available_ions():
+            return last
+        key = (INITIAL_ION, False)
         saved = [im for im in self.saved if im.key == key]
         if saved:
-            im = saved[0].copy()
-        else:
-            defaults = {spec.name: spec.default for spec in ION_PARAMS}
-            im = IonModel(*key, LOGA_INIT, **defaults)
-        for name in ["logA"] + [spec.name for spec in ION_PARAMS]:
-            if initial[name] is not None:
-                setattr(im, name, initial[name])
-        return im
+            return saved[0].copy()
+        defaults = {spec.name: spec.default for spec in ION_PARAMS}
+        return IonModel(*key, LOGA_INIT, **defaults)
 
     # .........................................................................
     # Layout
@@ -336,7 +335,8 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
     def _switch_current(self, ion, emission):
         """
         Change the current ion. If it is already saved, its saved parameters
-        are loaded; otherwise the per-ion parameters carry over.
+        are loaded; otherwise the abundance starts at LOGA_INIT, and the other
+        per-ion parameters carry over.
         """
         for im in self.saved:
             if im.key == (ion, emission):
@@ -344,6 +344,8 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
                 return
         self.current.ion = ion
         self.current.emission = emission
+        self.current.logA = LOGA_INIT
+        self.abundance.set_value(LOGA_INIT)
         self._fill_saved_list()
         self.update_models()
 
@@ -568,7 +570,8 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
 
     def write_session(self):
         g, scale = self.global_params()
-        write_session(self.session_file, {**asdict(g), "scale": scale}, self.saved)
+        write_session(self.session_file, {**asdict(g), "scale": scale}, self.saved,
+                      self.current)
 
     def closeEvent(self, event):
         # Any running job is abandoned (its thread is a daemon)
@@ -581,9 +584,9 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
 
-def run_gui(S, has_data, initial, saved, session_file):
+def run_gui(S, has_data, initial, saved, session_file, current=None):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-    window = ElementSpecWindow(S, has_data, initial, saved, session_file)
+    window = ElementSpecWindow(S, has_data, initial, saved, session_file, current)
     window.resize(1400, 800)
     window.show()
     return app.exec()

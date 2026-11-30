@@ -1,14 +1,14 @@
 """
-Definitions of the numeric parameters that can be set from the command line
-and the GUI. Global parameters apply to every ion; per-ion parameters belong
-to each ion separately.
+Definitions of the numeric parameters that can be set in the GUI. Global
+parameters apply to every ion; per-ion parameters belong to each ion
+separately.
 """
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class ParamSpec:
-    name: str  # Attribute name (also the --option name)
+    name: str  # Attribute name (also the session file key)
     label: str  # GUI label
     default: float
     minimum: float

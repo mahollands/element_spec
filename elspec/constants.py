@@ -19,4 +19,7 @@ NO_DATA_RANGE = (1000.0, 10000.0)
 # Abundance slider (log10 scale)
 LOGA_MIN, LOGA_MAX, LOGA_INIT, LOGA_STEP = -5.0, 10.0, 0.0, 0.05
 
+# Ion being edited at start-up (in absorption)
+INITIAL_ION = "CaII"
+
 DEFAULT_SESSION = "element_spec_session.json"
