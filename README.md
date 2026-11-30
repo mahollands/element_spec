@@ -34,10 +34,10 @@ ions (blue):
 * **Current ion**: the ion (type to search), absorption or emission, Lorentzian
   width and number of lines used, plus the abundance slider below the plot
   (log scale, in arbitrary units). *Save to ion set* adds the ion to the saved
-  ions, or updates it if already saved. With *Mark lines* on, the current
-  ion's visible lines are marked with ticks above the spectrum; hover near a
-  feature for the wavelength (and rest wavelength if shifted), log gf and
-  lower level energy of the lines forming it.
+  ions, or updates it if already saved. The current ion's visible lines are
+  marked with ticks above the spectrum; hover near a feature for the
+  wavelength (and rest wavelength if shifted), log gf and lower level energy
+  of the lines forming it.
 * **Saved ions**: tick to include each in the blue model; *Edit* (or
   double-click) loads one back for adjustment; *Remove* deletes it.
 

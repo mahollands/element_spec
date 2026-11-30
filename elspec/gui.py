@@ -263,19 +263,6 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
             self.ion_spins[spec.name] = spin
             form.addRow(spec.label, spin)
 
-        self.show_current = QtWidgets.QCheckBox("Show current ion")
-        self.show_current.setChecked(True)
-        self.show_current.toggled.connect(lambda _: self.update_models())
-        form.addRow(self.show_current)
-
-        self.mark_lines = QtWidgets.QCheckBox("Mark lines")
-        self.mark_lines.setChecked(True)
-        self.mark_lines.setToolTip(
-            "Mark the current ion's visible lines; hover near a line for its "
-            "wavelength, log gf and lower energy")
-        self.mark_lines.toggled.connect(lambda _: self._show_marks())
-        form.addRow(self.mark_lines)
-
         self.save_button = QtWidgets.QPushButton("Save to ion set")
         self.save_button.setToolTip(
             "Add the current ion to the saved ions (or update it if already saved)")
@@ -445,7 +432,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
                         f"{len(M)} px"]
         else:
             messages = [result.current_error]
-        self.model_line.set_visible(M is not None and self.show_current.isChecked())
+        self.model_line.set_visible(M is not None)
         self.save_button.setEnabled(M is not None)
         self._set_marks(result)
 
@@ -478,20 +465,13 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
                                emission=im.emission, res=g.res)
             marks = mark_positions(visible, g.res)
         self.line_marks.set_segments([[(x, MARK_Y[0]), (x, MARK_Y[1])] for x in marks])
-        self._show_marks()
-
-    def _show_marks(self):
-        self.line_marks.set_visible(
-            self.mark_lines.isChecked() and self.show_current.isChecked())
-        self.canvas.draw_idle()
 
     def _on_hover(self, event):
         """
         Tooltip describing the current ion's lines near the cursor
         """
         text = None
-        if (event.inaxes is self.ax and self._hover is not None
-                and self.line_marks.get_visible()):
+        if event.inaxes is self.ax and self._hover is not None:
             # Tolerance: the larger of a few pixels and half the resolution
             x0, x1 = self.ax.get_xlim()
             per_pixel = abs(x1 - x0) / max(self.ax.bbox.width, 1)
