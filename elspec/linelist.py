@@ -19,15 +19,22 @@ class ModelError(Exception):
 @lru_cache(maxsize=1)
 def load_linelist():
     """
-    The full line list (columns: ion, lam [Å, vacuum], E_low [cm-1], loggf),
-    loaded once.
+    The full line list (columns: ionnum, ion, lam [Å, vacuum], E_low [cm-1],
+    loggf), loaded once. ionnum is 100*(atomic number) + charge for ions
+    (e.g. 2601 for FeII), and small numbers for molecules.
     """
     return pd.DataFrame(np.load(LINELIST_PATH))
 
 
 @lru_cache(maxsize=1)
 def available_ions():
-    return [ion.decode() for ion in np.unique(load_linelist()["ion"])]
+    """
+    The ions in the line list ordered by ionnum (i.e. by element, then
+    charge), followed by the molecules (ionnum < 100)
+    """
+    ionnum = load_linelist().groupby("ion")["ionnum"].first()
+    order = sorted(ionnum.index, key=lambda ion: (ionnum[ion] < 100, ionnum[ion]))
+    return [ion.decode() for ion in order]
 
 
 def select_lines(ion, x01, Teff, rv, N, emission=False, wave="air"):

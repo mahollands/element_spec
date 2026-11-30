@@ -77,10 +77,13 @@ class TestSelectLines(unittest.TestCase):
             return high / low
         self.assertGreater(ratio(10000), ratio(5000))
 
-    def test_available_ions(self):
+    def test_available_ions_ordered_by_ionnum(self):
         ions = available_ions()
-        self.assertIn("CaII", ions)
-        self.assertEqual(ions, sorted(ions))
+        self.assertEqual(len(ions), len(set(ions)))
+        self.assertEqual(ions[:4], ["HI", "HeI", "HeII", "LiI"])
+        self.assertLess(ions.index("CaIV"), ions.index("ScI"))
+        self.assertLess(ions.index("FeII"), ions.index("FeIII"))
+        self.assertEqual(ions[-3:], ["BaII", "CH", "C2"])  # Molecules last
 
 
 class TestOpacity(unittest.TestCase):
