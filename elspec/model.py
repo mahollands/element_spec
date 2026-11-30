@@ -4,11 +4,12 @@ Line opacity and model spectra.
 A model is built in stages, each cached by IonModel and only recomputed when
 the parameters it depends on change:
     lines    select_lines        ion, emission, N, Teff, rv, wave
-    opacity  compute_opacity     + wl, dx
+    opacity  compute_opacity     + wl, dx, logA rounded up (sets line cut-offs)
     builder  ModelBuilder        + res
     model    ModelBuilder(logA)  + logA
 """
 import copy
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,19 +33,19 @@ class GlobalParams:
     wave: str
 
 
-# Lorentzian profiles are truncated beyond this many FWHM from line centre
-LORENTZ_CUTOFF_FWHM = 10.0
+# Each line's Lorentzian wings are cut off where its optical depth (or, for
+# emission, its contribution relative to the continuum) falls below
+# TAU_CUTOFF, but no closer to the centre than MIN_CUTOFF_FWHM.
+TAU_CUTOFF = 1e-3
+MIN_CUTOFF_FWHM = 10.0
 
 
 @vectorize([float64(float64, float64, float64)], cache=True)
 def lorentzian(x, x0, w):
     """
-    Unit-normed Lorentzian profile. w=FWHM. Truncated beyond
-    LORENTZ_CUTOFF_FWHM.
+    Unit-normed Lorentzian profile. w=FWHM.
     """
     xx = 2 * (x - x0) / w
-    if abs(xx) > 2 * LORENTZ_CUTOFF_FWHM:
-        return 0
     return 2 / (np.pi * w * (1 + xx * xx))
 
 
@@ -55,16 +56,40 @@ def line_width(lam, wl):
     return wl * (lam / LAMBDA_REF) ** 2
 
 
-def compute_opacity(x01, lines, wl, dx):
+def cutoff_logA(logA):
+    """
+    The abundance (log10) that line cut-offs are computed for: logA rounded
+    up to a whole dex. The cut-offs are then wide enough for any abundance
+    up to it, so the opacity only needs recomputing when logA crosses a
+    whole number.
+    """
+    return math.ceil(round(logA, 9))
+
+
+def cutoff_half_width(strength, width, logA):
+    """
+    Distance [Å] from line centre beyond which a Lorentzian line of the
+    given strength and FWHM width has optical depth below TAU_CUTOFF at
+    abundance 10**logA (at least MIN_CUTOFF_FWHM FWHM).
+
+    tau(d) = A*strength*2/(pi*width) / (1 + (2d/width)**2), solved for d.
+    """
+    tau_peak = 10.0**logA * strength * 2 / (np.pi * width)
+    d = width / 2 * np.sqrt(np.maximum(tau_peak / TAU_CUTOFF - 1, 0))
+    return np.maximum(d, MIN_CUTOFF_FWHM * width)
+
+
+def compute_opacity(x01, lines, wl, dx, logA):
     """
     Sum of line profiles (unit abundance) on a log-uniform wavelength grid
     spanning x01. The grid step is dx [km/s], reduced if needed so the
     narrowest lines (at the blue end) have at least 2 pixels per FWHM.
+    Line wings are cut off as set by cutoff_half_width for abundance
+    10**logA, so stronger lines (and higher abundances) extend further.
     Returns (wavelengths, opacity).
 
-    Each profile is only evaluated over the pixels within its truncation
-    window, rather than the whole grid. Lines are added in order, so the
-    result is identical to summing full-grid profiles.
+    Each profile is only evaluated over the pixels within its cut-off,
+    rather than the whole grid.
     """
     x0, x1 = x01
     dx = min(dx, C_KMS * line_width(x0, wl) / (2 * x0))
@@ -73,11 +98,9 @@ def compute_opacity(x01, lines, wl, dx):
     lam = lines["lam"].to_numpy(dtype=float) if len(lines) else np.empty(0)
     strength = lines["strength"].to_numpy(dtype=float) if len(lines) else np.empty(0)
     width = line_width(lam, wl)
-    half_window = LORENTZ_CUTOFF_FWHM * width
-    # One pixel of margin either side: lorentzian() itself zeroes anything
-    # beyond the cutoff, so the window only needs to cover it.
-    i0 = np.maximum(np.searchsorted(xm, lam - half_window) - 1, 0)
-    i1 = np.minimum(np.searchsorted(xm, lam + half_window, side="right") + 1, len(xm))
+    half_window = cutoff_half_width(strength, width, logA)
+    i0 = np.searchsorted(xm, lam - half_window)
+    i1 = np.searchsorted(xm, lam + half_window, side="right")
 
     kappa = np.zeros_like(xm)
     for lam_k, w_k, s_k, a, b in zip(lam, width, strength, i0, i1):
@@ -208,7 +231,7 @@ class IonModel:
         no lines in range).
         """
         k_lines = (self.ion, self.emission, self.N, g.Teff, g.rv, g.wave)
-        k_opacity = k_lines + (self.wl, g.dx)
+        k_opacity = k_lines + (self.wl, g.dx, cutoff_logA(self.logA))
         k_builder = k_opacity + (g.res,)
         k_model = k_builder + (self.logA,)
 
@@ -224,7 +247,7 @@ class IonModel:
             raise self._cache["error"]
         if self._stale("opacity", k_opacity):
             self._cache["opacity"] = compute_opacity(
-                x01, self._cache["lines"], self.wl, g.dx)
+                x01, self._cache["lines"], self.wl, g.dx, cutoff_logA(self.logA))
         if self._stale("builder", k_builder):
             self._cache["builder"] = ModelBuilder(
                 *self._cache["opacity"], g.res, self.emission)
