@@ -199,7 +199,7 @@ class ElementSpecWindow(QtWidgets.QMainWindow):
         (self.model_line,) = self.ax.plot([], [], "r-", zorder=3)
         # Marks for the current ion's lines: x in data, y in axes coordinates
         self.line_marks = LineCollection(
-            [], colors="r", linewidths=1, zorder=4,
+            [], colors="r", linewidths=0.5, zorder=4,
             transform=self.ax.get_xaxis_transform())
         self.ax.add_collection(self.line_marks, autolim=False)
         self.canvas.mpl_connect("motion_notify_event", self._on_hover)
